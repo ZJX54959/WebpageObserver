@@ -7,29 +7,36 @@
 // @match        *://*/*
 // @grant        GM_addStyle
 // @grant        GM_notification
-// @require      https://cdn.jsdelivr.net/npm/diff-match-patch@latest/index.js
+
 // ==/UserScript==
 
 (function() {
     'use strict';
 
-    let isObserverEnabled = false;
+    let isObserverEnabled = localStorage.getItem('webpageObserverEnabled') === 'true';
     let cachedContent = '';
     let observerInterval = null;
     const CHECK_INTERVAL_MS = 5000; // Check every 5 seconds
-    const dmp = new diff_match_patch();
+
 
     // Function to create and append the control button
     function createControlButton() {
         const button = document.createElement('button');
         button.id = 'webpage-observer-toggle-button';
-        button.textContent = 'Webpage Observer: OFF';
+
+        if (isObserverEnabled) {
+            button.textContent = 'Webpage Observer: ON';
+            button.style.backgroundColor = '#4CAF50';
+        } else {
+            button.textContent = 'Webpage Observer: OFF';
+            button.style.backgroundColor = '#f44336';
+        }
+
         button.style.position = 'fixed';
         button.style.bottom = '20px';
         button.style.right = '20px';
         button.style.zIndex = '99999';
         button.style.padding = '10px';
-        button.style.backgroundColor = '#f44336';
         button.style.color = 'white';
         button.style.border = 'none';
         button.style.borderRadius = '5px';
@@ -37,6 +44,7 @@
 
         button.addEventListener('click', () => {
             isObserverEnabled = !isObserverEnabled;
+            localStorage.setItem('webpageObserverEnabled', isObserverEnabled);
             if (isObserverEnabled) {
                 button.textContent = 'Webpage Observer: ON';
                 button.style.backgroundColor = '#4CAF50';
@@ -57,42 +65,42 @@
         if (element) {
             // Temporarily remove highlight spans to get clean text for diffing
             const clonedElement = element.cloneNode(true);
-            clonedElement.querySelectorAll('.webpage-observer-diff-added, .webpage-observer-diff-removed').forEach(el => {
-                el.outerHTML = el.innerHTML;
-            });
+
             return clonedElement.innerText;
         }
         return '';
     }
 
+
     // Function to apply diff highlighting to the DOM
-    function applyDiffToDOM(targetElement, diffs) {
-        // Clear previous highlights within the target element
-        targetElement.querySelectorAll('.webpage-observer-diff-added, .webpage-observer-diff-removed').forEach(el => {
-            el.outerHTML = el.innerHTML; // Remove the span, keep content
-        });
+    function applyHighlightToDOM(targetElement) {
+        // Clear previous highlights
+        targetElement.classList.remove('webpage-observer-highlight-element');
+        // Add highlight
+        targetElement.classList.add('webpage-observer-highlight-element');
+        // Remove highlight after a short delay
+        setTimeout(() => {
+            targetElement.classList.remove('webpage-observer-highlight-element');
+        }, 2000); // Highlight for 2 seconds
+    }
 
-        let newHtml = '';
-        diffs.forEach(diff => {
-            const type = diff[0]; // 0: common, 1: added, -1: removed
-            const text = diff[1];
-            // Escape HTML to prevent re-interpretation and script injection
-            const escapedText = text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#039;');
+    function showInPageNotification(message) {
+        const notification = document.createElement('div');
+        notification.style.position = 'fixed';
+        notification.style.top = '20px';
+        notification.style.left = '50%';
+        notification.style.transform = 'translateX(-50%)';
+        notification.style.padding = '10px 20px';
+        notification.style.backgroundColor = 'rgba(0, 0, 0, 0.8)';
+        notification.style.color = 'white';
+        notification.style.borderRadius = '5px';
+        notification.style.zIndex = '100000';
+        notification.textContent = message;
+        document.body.appendChild(notification);
 
-            if (type === 1) {
-                newHtml += `<span class="webpage-observer-diff-added">${escapedText}</span>`;
-            } else if (type === -1) {
-                newHtml += `<span class="webpage-observer-diff-removed">${escapedText}</span>`;
-            } else {
-                newHtml += escapedText;
-            }
-        });
-
-        // To avoid infinite recursion, we need to ensure that modifying innerHTML
-        // does not trigger the observer again. Since we are observing innerText,
-        // changing innerHTML should be fine as long as the text content remains stable
-        // after the diff application.
-        targetElement.innerHTML = newHtml;
+        setTimeout(() => {
+            document.body.removeChild(notification);
+        }, 3000);
     }
 
     // Function to compare and highlight differences
@@ -118,18 +126,15 @@
 
         if (currentContent !== cachedContent) {
             console.log('Webpage Observer: Changes detected!');
+            const notificationMessage = 'Webpage content has changed!';
             GM_notification({
+                text: notificationMessage,
                 title: 'Webpage Observer',
-                text: 'Webpage content has changed!',
+                highlight: true,
                 timeout: 5000
             });
-
-            // Perform diff using diff-match-patch
-            const diffs = dmp.diff_main(cachedContent, currentContent);
-            dmp.diff_cleanupSemantic(diffs);
-
-            applyDiffToDOM(targetElement, diffs);
-
+            showInPageNotification(notificationMessage);
+            applyHighlightToDOM(targetElement);
             cachedContent = currentContent; // Update cached content after highlighting
         }
     }
@@ -138,7 +143,8 @@
     function startObserving() {
         cachedContent = ''; // Clear cached content to capture fresh state
         compareAndHighlight(); // Capture initial state
-        observerInterval = setInterval(compareAndHighlight, CHECK_INTERVAL_MS);
+        const interval = parseInt(localStorage.getItem('webpageObserverInterval') || CHECK_INTERVAL_MS, 10);
+        observerInterval = setInterval(compareAndHighlight, interval);
         console.log('Webpage Observer: Started observing.');
     }
 
@@ -151,21 +157,39 @@
         console.log('Webpage Observer: Stopped observing.');
     }
 
+    function restartObserving() {
+        if (isObserverEnabled) {
+            stopObserving();
+            startObserving();
+        }
+    }
+
+
+
+
+
     // Function to create and append the settings button and modal
     function createSettings() {
+        // Create settings button
         const settingsButton = document.createElement('button');
-        settingsButton.id = 'webpage-observer-settings-button';
-        settingsButton.textContent = 'Settings';
+        settingsButton.id = 'webpage-observer-settings';
+        settingsButton.innerHTML = '⚙️';
         settingsButton.style.position = 'fixed';
-        settingsButton.style.bottom = '60px';
+        settingsButton.style.bottom = '60px'; // Adjusted position to avoid overlap
         settingsButton.style.right = '20px';
         settingsButton.style.zIndex = '99999';
-        settingsButton.style.padding = '10px';
-        settingsButton.style.backgroundColor = '#007bff';
+        settingsButton.style.width = '40px';
+        settingsButton.style.height = '40px';
+        settingsButton.style.borderRadius = '50%';
+        settingsButton.style.backgroundColor = '#4CAF50';
         settingsButton.style.color = 'white';
         settingsButton.style.border = 'none';
-        settingsButton.style.borderRadius = '5px';
         settingsButton.style.cursor = 'pointer';
+        settingsButton.style.fontSize = '20px';
+        settingsButton.style.display = 'flex';
+        settingsButton.style.justifyContent = 'center';
+        settingsButton.style.alignItems = 'center';
+        settingsButton.title = 'Webpage Observer Settings';
         document.body.appendChild(settingsButton);
 
         const modalHtml = `
@@ -173,7 +197,15 @@
                 <div style="background-color:#fefefe; margin:15% auto; padding:20px; border:1px solid #888; width:80%; max-width:500px; border-radius: 8px;">
                     <h2>Webpage Observer Settings</h2>
                     <label for="observation-area-selector">Observe Area (CSS Selector):</label>
-                    <input type="text" id="observation-area-selector" style="width:100%; padding:8px; margin-top:5px; margin-bottom:15px; border:1px solid #ddd; border-radius:4px;" value="${localStorage.getItem('webpageObserverSelector') || 'body'}">
+                    <input type="text" id="observation-area-selector" style="width:100%; padding:8px; margin-top:5px; margin-bottom:5px; border:1px solid #ddd; border-radius:4px;" value="${localStorage.getItem('webpageObserverSelector') || 'body'}">
+                    <div style="font-size:12px; color:#666; margin-bottom:15px;">
+                        Examples: 
+                        <span style="cursor:pointer;" onclick="document.getElementById('observation-area-selector').value='body'">body</span>, 
+                        <span style="cursor:pointer;" onclick="document.getElementById('observation-area-selector').value='#main-content'">#main-content</span>, 
+                        <span style="cursor:pointer;" onclick="document.getElementById('observation-area-selector').value='.article'">.article</span>
+                    </div>
+                    <label for="check-interval">Check Interval (milliseconds):</label>
+                    <input type="number" id="check-interval" style="width:100%; padding:8px; margin-top:5px; margin-bottom:15px; border:1px solid #ddd; border-radius:4px;" value="${localStorage.getItem('webpageObserverInterval') || CHECK_INTERVAL_MS}">
                     <button id="save-settings" style="background-color:#4CAF50; color:white; padding:10px 15px; border:none; border-radius:5px; cursor:pointer;">Save</button>
                     <button id="close-settings" style="background-color:#f44336; color:white; padding:10px 15px; border:none; border-radius:5px; cursor:pointer; margin-left:10px;">Close</button>
                 </div>
@@ -183,18 +215,22 @@
 
         const modal = document.getElementById('webpage-observer-modal');
         const selectorInput = document.getElementById('observation-area-selector');
+        const intervalInput = document.getElementById('check-interval');
         const saveButton = document.getElementById('save-settings');
         const closeButton = document.getElementById('close-settings');
 
         settingsButton.addEventListener('click', () => {
             selectorInput.value = localStorage.getItem('webpageObserverSelector') || 'body';
+            intervalInput.value = localStorage.getItem('webpageObserverInterval') || CHECK_INTERVAL_MS;
             modal.style.display = 'block';
         });
 
         saveButton.addEventListener('click', () => {
             localStorage.setItem('webpageObserverSelector', selectorInput.value);
+            localStorage.setItem('webpageObserverInterval', intervalInput.value);
             modal.style.display = 'none';
-            alert('Settings saved! Changes will apply on next observation cycle or page reload.');
+            alert('Settings saved! The page will now reload to apply changes.');
+            location.reload();
         });
 
         closeButton.addEventListener('click', () => {
@@ -212,22 +248,16 @@
     window.addEventListener('load', () => {
         createControlButton();
         createSettings();
+        if (isObserverEnabled) {
+            startObserving();
+        }
     });
 
     // Basic CSS for highlighting (more sophisticated diffing would require more styles)
     GM_addStyle(`
-        .webpage-observer-diff-added {
-            background-color: #d4edda; /* Light green for added text */
-            color: #155724;
-        }
-        .webpage-observer-diff-removed {
-            background-color: #f8d7da; /* Light red for removed text */
-            color: #721c24;
-            text-decoration: line-through;
-        }
-        /* This style is for general element changes, not text diffs */
         .webpage-observer-highlight-element {
-            box-shadow: 0 0 10px 5px yellow; /* Yellow glow for element changes */
+            background-color: yellow !important; /* Yellow background for element changes */
+            transition: background-color 1s ease-in-out;
         }
     `);
 
